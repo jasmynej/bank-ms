@@ -1,0 +1,144 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong-gateway
+  namespace: kong
+  labels:
+    app: kong-gateway
+    version: "3.5"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: kong-gateway
+  template:
+    metadata:
+      labels:
+        app: kong-gateway
+        version: "3.5"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8001"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: kong
+        image: kong:3.5-alpine
+        imagePullPolicy: IfNotPresent
+        env:
+        # DB-less mode with declarative config
+        - name: KONG_DATABASE
+          value: "off"
+        - name: KONG_DECLARATIVE_CONFIG
+          value: /etc/kong/kong.yml
+        
+        # Proxy and Admin API listeners
+        - name: KONG_PROXY_LISTEN
+          value: "0.0.0.0:8000, 0.0.0.0:8443 ssl"
+        - name: KONG_ADMIN_LISTEN
+          value: "0.0.0.0:8001"
+        - name: KONG_ADMIN_GUI_LISTEN
+          value: "0.0.0.0:8002"
+        
+        # Logging
+        - name: KONG_PROXY_ACCESS_LOG
+          value: /dev/stdout
+        - name: KONG_ADMIN_ACCESS_LOG
+          value: /dev/stdout
+        - name: KONG_PROXY_ERROR_LOG
+          value: /dev/stderr
+        - name: KONG_ADMIN_ERROR_LOG
+          value: /dev/stderr
+        - name: KONG_LOG_LEVEL
+          value: info
+        
+        # Nginx configuration
+        - name: KONG_NGINX_WORKER_PROCESSES
+          value: "2"
+        - name: KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE
+          value: "10m"
+        
+        # Plugins
+        - name: KONG_PLUGINS
+          value: bundled
+        
+        # Trusted IPs
+        - name: KONG_TRUSTED_IPS
+          value: "0.0.0.0/0,::/0"
+        - name: KONG_REAL_IP_HEADER
+          value: X-Forwarded-For
+        - name: KONG_REAL_IP_RECURSIVE
+          value: "on"
+        
+        # Secrets from environment
+        - name: KONG_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: kong-secrets
+              key: jwt-secret
+        - name: KONG_INTERNAL_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: kong-secrets
+              key: internal-api-key
+        - name: KONG_ADMIN_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: kong-secrets
+              key: admin-api-key
+        
+        ports:
+        - name: proxy
+          containerPort: 8000
+          protocol: TCP
+        - name: proxy-ssl
+          containerPort: 8443
+          protocol: TCP
+        - name: admin-api
+          containerPort: 8001
+          protocol: TCP
+        - name: admin-gui
+          containerPort: 8002
+          protocol: TCP
+        
+        volumeMounts:
+        - name: kong-config
+          mountPath: /etc/kong
+          readOnly: true
+        
+        livenessProbe:
+          httpGet:
+            path: /status
+            port: 8001
+            scheme: HTTP
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          successThreshold: 1
+          failureThreshold: 3
+        
+        readinessProbe:
+          httpGet:
+            path: /status
+            port: 8001
+            scheme: HTTP
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          successThreshold: 1
+          failureThreshold: 3
+        
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            cpu: 1000m
+            memory: 1Gi
+      
+      volumes:
+      - name: kong-config
+        configMap:
+          name: kong-declarative-config
+      
+      restartPolicy: Always

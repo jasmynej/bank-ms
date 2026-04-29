@@ -1,0 +1,190 @@
+version: '3.9'
+
+###############################################################################
+# Kong API Gateway Docker Compose Configuration
+# For Bank Application MVP
+# 
+# This configuration includes:
+# - Kong Gateway (DB-less mode with declarative config)
+# - PostgreSQL (for Kong database mode - optional)
+# - Integration with existing microservices network
+###############################################################################
+
+networks:
+  bank-mvp-network:
+    external: true
+    name: bank-mvp-network
+  kong-network:
+    driver: bridge
+
+volumes:
+  kong-postgres-data:
+    driver: local
+
+services:
+  ###########################################################################
+  # Kong Database (PostgreSQL) - Optional for DB mode
+  ###########################################################################
+  kong-database:
+    image: postgres:15-alpine
+    container_name: kong-database
+    environment:
+      POSTGRES_USER: ${KONG_PG_USER:-kong}
+      POSTGRES_PASSWORD: ${KONG_PG_PASSWORD:-kong}
+      POSTGRES_DB: ${KONG_PG_DATABASE:-kong}
+    volumes:
+      - kong-postgres-data:/var/lib/postgresql/data
+    networks:
+      - kong-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KONG_PG_USER:-kong}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  ###########################################################################
+  # Kong Database Migration (Run once to initialize DB)
+  ###########################################################################
+  kong-migration:
+    image: kong:3.5-alpine
+    container_name: kong-migration
+    command: kong migrations bootstrap
+    environment:
+      KONG_DATABASE: postgres
+      KONG_PG_HOST: kong-database
+      KONG_PG_PORT: 5432
+      KONG_PG_USER: ${KONG_PG_USER:-kong}
+      KONG_PG_PASSWORD: ${KONG_PG_PASSWORD:-kong}
+      KONG_PG_DATABASE: ${KONG_PG_DATABASE:-kong}
+    networks:
+      - kong-network
+    depends_on:
+      kong-database:
+        condition: service_healthy
+    restart: on-failure
+
+  ###########################################################################
+  # Kong Gateway (DB-less mode with declarative config)
+  ###########################################################################
+  kong-gateway:
+    image: kong:3.5-alpine
+    container_name: kong-gateway
+    environment:
+      # Database mode (comment out for DB-less)
+      # KONG_DATABASE: postgres
+      # KONG_PG_HOST: kong-database
+      # KONG_PG_PORT: 5432
+      # KONG_PG_USER: ${KONG_PG_USER:-kong}
+      # KONG_PG_PASSWORD: ${KONG_PG_PASSWORD:-kong}
+      # KONG_PG_DATABASE: ${KONG_PG_DATABASE:-kong}
+      
+      # DB-less mode (declarative config)
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/kong.yml
+      
+      # Kong configuration
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_ADMIN_GUI_LISTEN: 0.0.0.0:8002
+      KONG_PROXY_LISTEN: 0.0.0.0:8000, 0.0.0.0:8443 ssl
+      
+      # Environment variables for declarative config
+      KONG_JWT_SECRET: ${KONG_JWT_SECRET}
+      KONG_INTERNAL_API_KEY: ${KONG_INTERNAL_API_KEY}
+      KONG_ADMIN_API_KEY: ${KONG_ADMIN_API_KEY}
+      
+      # Nginx configuration
+      KONG_NGINX_WORKER_PROCESSES: 2
+      KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE: 10m
+      
+      # Plugins
+      KONG_PLUGINS: bundled
+      
+      # Logging
+      KONG_LOG_LEVEL: info
+      
+      # Trusted IPs (for X-Forwarded-* headers)
+      KONG_TRUSTED_IPS: 0.0.0.0/0,::/0
+      KONG_REAL_IP_HEADER: X-Forwarded-For
+      KONG_REAL_IP_RECURSIVE: "on"
+    volumes:
+      - ./kong.yml:/etc/kong/kong.yml:ro
+      - ./logs:/var/log/kong
+    ports:
+      # Proxy ports (HTTP and HTTPS)
+      - "8000:8000"   # Kong Proxy (HTTP)
+      - "8443:8443"   # Kong Proxy (HTTPS)
+      # Admin API ports
+      - "8001:8001"   # Kong Admin API (HTTP)
+      - "8444:8444"   # Kong Admin API (HTTPS)
+      # Kong Manager (GUI)
+      - "8002:8002"   # Kong Manager (HTTP)
+    networks:
+      - kong-network
+      - bank-mvp-network
+    depends_on:
+      # Uncomment for DB mode
+      # kong-migration:
+      #   condition: service_completed_successfully
+      # Comment out for DB mode
+      kong-database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  ###########################################################################
+  # Prometheus (Optional - for metrics collection)
+  ###########################################################################
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: kong-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - kong-network
+    restart: unless-stopped
+
+  ###########################################################################
+  # Grafana (Optional - for metrics visualization)
+  ###########################################################################
+  grafana:
+    image: grafana/grafana:latest
+    container_name: kong-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_INSTALL_PLUGINS: grafana-piechart-panel
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    networks:
+      - kong-network
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
