@@ -1,0 +1,52 @@
+# Prometheus Configuration for Kong API Gateway
+# Scrapes metrics from Kong Admin API
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'bank-mvp'
+    environment: 'development'
+
+# Alertmanager configuration (optional)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          # - alertmanager:9093
+
+# Load rules once and periodically evaluate them
+rule_files:
+  # - "alerts/*.yml"
+
+# Scrape configurations
+scrape_configs:
+  # Kong Gateway metrics
+  - job_name: 'kong'
+    static_configs:
+      - targets: ['kong-gateway:8001']
+        labels:
+          service: 'kong-gateway'
+    metrics_path: '/metrics'
+    scrape_interval: 15s
+    scrape_timeout: 10s
+
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+
+  # Microservices health endpoints (optional)
+  - job_name: 'microservices'
+    static_configs:
+      - targets:
+          - 'user-auth-service:8081'
+          - 'account-service:8082'
+          - 'transaction-service:8083'
+          - 'notification-service:8084'
+        labels:
+          environment: 'development'
+    metrics_path: '/actuator/prometheus'
+    scrape_interval: 30s

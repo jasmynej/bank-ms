@@ -1,0 +1,986 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "manifestVersion": "1.0.0",
+  "projectName": "Bank Application MVP",
+  "generatedAt": "2025-01-15T00:00:00Z",
+  "architecture": {
+    "style": "Microservices",
+    "communicationPatterns": [
+      "REST (synchronous)",
+      "Kafka Events (asynchronous)"
+    ],
+    "technologyStack": {
+      "language": "Java 17",
+      "framework": "Spring Boot 3.x",
+      "database": "PostgreSQL (schema-per-service)",
+      "messaging": "Apache Kafka",
+      "containerization": "Docker / Docker Compose",
+      "authentication": "JWT (HS256)"
+    }
+  },
+  "boundedContexts": [
+    {
+      "name": "User & Authentication",
+      "description": "Manages user identity, registration, authentication, and JWT token issuance. Owns the User aggregate and provides authentication services to all other bounded contexts.",
+      "ubiquitousLanguage": [
+        "User",
+        "Registration",
+        "Login",
+        "JWT Token",
+        "Authentication",
+        "Password Hash",
+        "Credentials"
+      ],
+      "aggregates": [
+        {
+          "name": "User",
+          "entities": [
+            {
+              "name": "User",
+              "attributes": [
+                "id (UUID)",
+                "firstName (String)",
+                "lastName (String)",
+                "email (String, unique)",
+                "passwordHash (String)",
+                "createdAt (Timestamp)"
+              ]
+            }
+          ],
+          "valueObjects": [
+            "Email",
+            "PasswordHash"
+          ]
+        }
+      ],
+      "domainEvents": [
+        "UserRegistered",
+        "UserLoggedIn"
+      ],
+      "responsibilities": [
+        "User registration with email uniqueness validation",
+        "Password hashing using BCrypt",
+        "User authentication via email/password",
+        "JWT token generation and signing",
+        "Token expiry management"
+      ]
+    },
+    {
+      "name": "Account Management",
+      "description": "Manages bank accounts, account ownership, and balance tracking. Owns the Account aggregate and provides balance query and update operations.",
+      "ubiquitousLanguage": [
+        "Account",
+        "Account Number",
+        "Account Type",
+        "Balance",
+        "Account Owner",
+        "Checking Account",
+        "Savings Account"
+      ],
+      "aggregates": [
+        {
+          "name": "Account",
+          "entities": [
+            {
+              "name": "Account",
+              "attributes": [
+                "id (UUID)",
+                "accountNumber (String, unique)",
+                "userId (UUID, foreign reference)",
+                "accountType (Enum: CHECKING, SAVINGS)",
+                "balance (Decimal)",
+                "createdAt (Timestamp)"
+              ]
+            }
+          ],
+          "valueObjects": [
+            "AccountNumber",
+            "AccountType",
+            "Balance"
+          ]
+        }
+      ],
+      "domainEvents": [
+        "AccountCreated",
+        "BalanceUpdated"
+      ],
+      "responsibilities": [
+        "Account creation tied to authenticated user",
+        "Account number generation",
+        "Balance inquiry with ownership validation",
+        "Balance updates (internal API for Transaction service)",
+        "Listing user's accounts",
+        "Ownership authorization checks"
+      ]
+    },
+    {
+      "name": "Transaction Processing",
+      "description": "Handles all financial transactions including deposits, withdrawals, and transfers. Orchestrates balance updates via Account service and publishes transaction events.",
+      "ubiquitousLanguage": [
+        "Transaction",
+        "Deposit",
+        "Withdrawal",
+        "Transfer",
+        "Transaction History",
+        "Transaction Status",
+        "Debit",
+        "Credit"
+      ],
+      "aggregates": [
+        {
+          "name": "Transaction",
+          "entities": [
+            {
+              "name": "Transaction",
+              "attributes": [
+                "id (UUID)",
+                "accountId (UUID)",
+                "type (Enum: DEPOSIT, WITHDRAWAL, TRANSFER)",
+                "amount (Decimal)",
+                "status (Enum: COMPLETED, FAILED)",
+                "transferGroupId (UUID, nullable)",
+                "timestamp (Timestamp)"
+              ]
+            }
+          ],
+          "valueObjects": [
+            "TransactionType",
+            "Amount",
+            "TransactionStatus"
+          ]
+        }
+      ],
+      "domainEvents": [
+        "TransactionCompleted",
+        "TransactionFailed",
+        "DepositProcessed",
+        "WithdrawalProcessed",
+        "TransferProcessed"
+      ],
+      "responsibilities": [
+        "Processing deposit transactions",
+        "Processing withdrawal transactions with balance validation",
+        "Processing transfers between accounts",
+        "Coordinating balance updates with Account service",
+        "Publishing transaction events to Kafka",
+        "Maintaining transaction history",
+        "Ownership validation for transaction requests"
+      ]
+    },
+    {
+      "name": "Notification",
+      "description": "Consumes transaction events from Kafka and generates user notifications. Maintains an audit trail of all notifications sent.",
+      "ubiquitousLanguage": [
+        "Notification",
+        "Transaction Event",
+        "User Alert",
+        "Notification Type",
+        "Notification History"
+      ],
+      "aggregates": [
+        {
+          "name": "Notification",
+          "entities": [
+            {
+              "name": "Notification",
+              "attributes": [
+                "id (UUID)",
+                "userId (UUID)",
+                "accountId (UUID)",
+                "transactionId (UUID)",
+                "message (String)",
+                "notificationType (Enum: TRANSACTION_ALERT)",
+                "createdAt (Timestamp)"
+              ]
+            }
+          ],
+          "valueObjects": [
+            "NotificationType",
+            "NotificationMessage"
+          ]
+        }
+      ],
+      "domainEvents": [
+        "NotificationSent"
+      ],
+      "responsibilities": [
+        "Consuming transaction events from Kafka",
+        "Generating notification messages",
+        "Persisting notification audit trail",
+        "Providing notification history query (internal/admin)"
+      ]
+    }
+  ],
+  "services": [
+    {
+      "serviceName": "user-auth-service",
+      "displayName": "User & Authentication Service",
+      "boundedContext": "User & Authentication",
+      "description": "Handles user registration, authentication, and JWT token management. Acts as the identity provider for the entire system.",
+      "port": 8081,
+      "baseUrl": "/api/auth",
+      "repository": "user-auth-service",
+      "technology": {
+        "language": "Java 17",
+        "framework": "Spring Boot 3.x",
+        "database": "PostgreSQL (schema: user_auth)"
+      },
+      "ownedData": [
+        {
+          "entity": "User",
+          "schema": "user_auth",
+          "table": "users",
+          "description": "User identity and credentials"
+        }
+      ],
+      "interfaces": {
+        "rest": [
+          {
+            "method": "POST",
+            "path": "/api/auth/register",
+            "description": "Register a new user",
+            "requestBody": {
+              "firstName": "string",
+              "lastName": "string",
+              "email": "string",
+              "password": "string"
+            },
+            "responses": {
+              "201": {
+                "description": "User created successfully",
+                "body": {
+                  "userId": "uuid",
+                  "email": "string",
+                  "createdAt": "timestamp"
+                }
+              },
+              "400": "Bad Request - Invalid input",
+              "409": "Conflict - Email already exists"
+            },
+            "authentication": "None (public endpoint)"
+          },
+          {
+            "method": "POST",
+            "path": "/api/auth/login",
+            "description": "Authenticate user and issue JWT",
+            "requestBody": {
+              "email": "string",
+              "password": "string"
+            },
+            "responses": {
+              "200": {
+                "description": "Authentication successful",
+                "body": {
+                  "token": "string (JWT)",
+                  "expiresIn": "integer (seconds)"
+                }
+              },
+              "401": "Unauthorized - Invalid credentials"
+            },
+            "authentication": "None (public endpoint)"
+          }
+        ],
+        "events": {
+          "publishes": [],
+          "subscribes": []
+        }
+      },
+      "dependencies": {
+        "upstream": [],
+        "downstream": []
+      },
+      "securityModel": {
+        "authentication": "JWT issued by this service",
+        "authorization": "N/A - public registration and login",
+        "secrets": [
+          "JWT_SECRET_KEY (HS256 signing key)",
+          "DB_PASSWORD"
+        ]
+      },
+      "healthCheck": "/actuator/health",
+      "observability": {
+        "logging": "SLF4J / Logback",
+        "metrics": "Spring Boot Actuator",
+        "tracing": "None (MVP)"
+      }
+    },
+    {
+      "serviceName": "account-service",
+      "displayName": "Account Service",
+      "boundedContext": "Account Management",
+      "description": "Manages bank accounts, balances, and account ownership. Provides both user-facing and internal APIs for account operations.",
+      "port": 8082,
+      "baseUrl": "/api/accounts",
+      "repository": "account-service",
+      "technology": {
+        "language": "Java 17",
+        "framework": "Spring Boot 3.x",
+        "database": "PostgreSQL (schema: account)"
+      },
+      "ownedData": [
+        {
+          "entity": "Account",
+          "schema": "account",
+          "table": "accounts",
+          "description": "Bank account details and balances"
+        }
+      ],
+      "interfaces": {
+        "rest": [
+          {
+            "method": "POST",
+            "path": "/api/accounts",
+            "description": "Create a new bank account",
+            "requestBody": {
+              "accountType": "string (CHECKING | SAVINGS)"
+            },
+            "responses": {
+              "201": {
+                "description": "Account created successfully",
+                "body": {
+                  "accountId": "uuid",
+                  "accountNumber": "string",
+                  "accountType": "string",
+                  "balance": "decimal",
+                  "createdAt": "timestamp"
+                }
+              },
+              "400": "Bad Request - Invalid account type"
+            },
+            "authentication": "JWT required"
+          },
+          {
+            "method": "GET",
+            "path": "/api/accounts/{accountId}",
+            "description": "Get account details and balance",
+            "pathParameters": {
+              "accountId": "uuid"
+            },
+            "responses": {
+              "200": {
+                "description": "Account details retrieved",
+                "body": {
+                  "accountId": "uuid",
+                  "accountNumber": "string",
+                  "accountType": "string",
+                  "balance": "decimal",
+                  "createdAt": "timestamp"
+                }
+              },
+              "403": "Forbidden - User does not own this account",
+              "404": "Not Found - Account does not exist"
+            },
+            "authentication": "JWT required"
+          },
+          {
+            "method": "GET",
+            "path": "/api/accounts",
+            "description": "List all accounts for authenticated user",
+            "responses": {
+              "200": {
+                "description": "List of user's accounts",
+                "body": [
+                  {
+                    "accountId": "uuid",
+                    "accountNumber": "string",
+                    "accountType": "string",
+                    "balance": "decimal"
+                  }
+                ]
+              }
+            },
+            "authentication": "JWT required"
+          },
+          {
+            "method": "PATCH",
+            "path": "/api/accounts/{accountId}/balance",
+            "description": "Internal API: Update account balance (called by Transaction Service)",
+            "pathParameters": {
+              "accountId": "uuid"
+            },
+            "requestBody": {
+              "delta": "decimal (positive for credit, negative for debit)"
+            },
+            "responses": {
+              "200": {
+                "description": "Balance updated successfully",
+                "body": {
+                  "accountId": "uuid",
+                  "newBalance": "decimal"
+                }
+              },
+              "422": "Unprocessable Entity - Insufficient funds for debit"
+            },
+            "authentication": "Internal service token / API key",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "events": {
+          "publishes": [],
+          "subscribes": []
+        }
+      },
+      "dependencies": {
+        "upstream": [
+          {
+            "service": "user-auth-service",
+            "type": "JWT validation",
+            "description": "Validates JWT tokens to extract userId for ownership checks"
+          }
+        ],
+        "downstream": [
+          {
+            "service": "transaction-service",
+            "type": "REST (internal)",
+            "description": "Transaction service calls balance update endpoint"
+          }
+        ]
+      },
+      "securityModel": {
+        "authentication": "JWT (user-facing endpoints), Internal API key (balance update)",
+        "authorization": "Ownership validation - userId from JWT must match account.userId",
+        "secrets": [
+          "JWT_SECRET_KEY (for validation)",
+          "INTERNAL_API_KEY (for service-to-service calls)",
+          "DB_PASSWORD"
+        ]
+      },
+      "healthCheck": "/actuator/health",
+      "observability": {
+        "logging": "SLF4J / Logback",
+        "metrics": "Spring Boot Actuator",
+        "tracing": "None (MVP)"
+      }
+    },
+    {
+      "serviceName": "transaction-service",
+      "displayName": "Transaction Service",
+      "boundedContext": "Transaction Processing",
+      "description": "Processes deposits, withdrawals, and transfers. Orchestrates balance updates and publishes transaction events to Kafka.",
+      "port": 8083,
+      "baseUrl": "/api/transactions",
+      "repository": "transaction-service",
+      "technology": {
+        "language": "Java 17",
+        "framework": "Spring Boot 3.x",
+        "database": "PostgreSQL (schema: transaction)",
+        "messaging": "Apache Kafka (producer)"
+      },
+      "ownedData": [
+        {
+          "entity": "Transaction",
+          "schema": "transaction",
+          "table": "transactions",
+          "description": "Transaction records (deposits, withdrawals, transfers)"
+        }
+      ],
+      "interfaces": {
+        "rest": [
+          {
+            "method": "POST",
+            "path": "/api/transactions/deposit",
+            "description": "Deposit funds into an account",
+            "requestBody": {
+              "accountId": "uuid",
+              "amount": "decimal (must be > 0)"
+            },
+            "responses": {
+              "201": {
+                "description": "Deposit successful",
+                "body": {
+                  "transactionId": "uuid",
+                  "type": "DEPOSIT",
+                  "amount": "decimal",
+                  "accountId": "uuid",
+                  "timestamp": "timestamp"
+                }
+              },
+              "400": "Bad Request - Invalid amount"
+            },
+            "authentication": "JWT required"
+          },
+          {
+            "method": "POST",
+            "path": "/api/transactions/withdraw",
+            "description": "Withdraw funds from an account",
+            "requestBody": {
+              "accountId": "uuid",
+              "amount": "decimal (must be > 0)"
+            },
+            "responses": {
+              "201": {
+                "description": "Withdrawal successful",
+                "body": {
+                  "transactionId": "uuid",
+                  "type": "WITHDRAWAL",
+                  "amount": "decimal",
+                  "accountId": "uuid",
+                  "timestamp": "timestamp"
+                }
+              },
+              "422": "Unprocessable Entity - Insufficient funds",
+              "403": "Forbidden - User does not own account"
+            },
+            "authentication": "JWT required"
+          },
+          {
+            "method": "POST",
+            "path": "/api/transactions/transfer",
+            "description": "Transfer funds between accounts",
+            "requestBody": {
+              "sourceAccountId": "uuid",
+              "destinationAccountId": "uuid",
+              "amount": "decimal (must be > 0)"
+            },
+            "responses": {
+              "201": {
+                "description": "Transfer successful",
+                "body": {
+                  "transferGroupId": "uuid",
+                  "sourceTransaction": {
+                    "transactionId": "uuid",
+                    "type": "TRANSFER",
+                    "amount": "decimal",
+                    "accountId": "uuid"
+                  },
+                  "destinationTransaction": {
+                    "transactionId": "uuid",
+                    "type": "TRANSFER",
+                    "amount": "decimal",
+                    "accountId": "uuid"
+                  },
+                  "timestamp": "timestamp"
+                }
+              },
+              "400": "Bad Request - Source and destination are the same",
+              "422": "Unprocessable Entity - Insufficient funds",
+              "403": "Forbidden - User does not own source account"
+            },
+            "authentication": "JWT required"
+          },
+          {
+            "method": "GET",
+            "path": "/api/transactions",
+            "description": "Get transaction history for an account",
+            "queryParameters": {
+              "accountId": "uuid",
+              "page": "integer (default: 0)",
+              "size": "integer (default: 20)"
+            },
+            "responses": {
+              "200": {
+                "description": "Paginated transaction history",
+                "body": {
+                  "content": [
+                    {
+                      "transactionId": "uuid",
+                      "type": "string",
+                      "amount": "decimal",
+                      "status": "string",
+                      "timestamp": "timestamp"
+                    }
+                  ],
+                  "page": "integer",
+                  "size": "integer",
+                  "totalElements": "integer"
+                }
+              },
+              "403": "Forbidden - User does not own account"
+            },
+            "authentication": "JWT required"
+          }
+        ],
+        "events": {
+          "publishes": [
+            {
+              "topic": "transaction-events",
+              "eventType": "TransactionCompleted",
+              "description": "Published after successful transaction processing",
+              "schema": {
+                "transactionId": "uuid",
+                "accountId": "uuid",
+                "type": "string (DEPOSIT | WITHDRAWAL | TRANSFER)",
+                "amount": "decimal",
+                "userId": "uuid",
+                "timestamp": "timestamp"
+              },
+              "key": "accountId (ensures ordering per account)"
+            }
+          ],
+          "subscribes": []
+        }
+      },
+      "dependencies": {
+        "upstream": [
+          {
+            "service": "user-auth-service",
+            "type": "JWT validation",
+            "description": "Validates JWT tokens to extract userId for ownership checks"
+          },
+          {
+            "service": "account-service",
+            "type": "REST (internal)",
+            "description": "Calls PATCH /api/accounts/{accountId}/balance to update balances",
+            "endpoints": [
+              "PATCH /api/accounts/{accountId}/balance"
+            ]
+          }
+        ],
+        "downstream": [
+          {
+            "service": "notification-service",
+            "type": "Kafka events",
+            "description": "Notification service consumes transaction events"
+          }
+        ]
+      },
+      "securityModel": {
+        "authentication": "JWT (user-facing endpoints), Internal API key (for calling Account service)",
+        "authorization": "Ownership validation - userId from JWT must match account owner",
+        "secrets": [
+          "JWT_SECRET_KEY (for validation)",
+          "INTERNAL_API_KEY (for calling Account service)",
+          "KAFKA_BOOTSTRAP_SERVERS",
+          "DB_PASSWORD"
+        ]
+      },
+      "healthCheck": "/actuator/health",
+      "observability": {
+        "logging": "SLF4J / Logback",
+        "metrics": "Spring Boot Actuator",
+        "tracing": "None (MVP)"
+      }
+    },
+    {
+      "serviceName": "notification-service",
+      "displayName": "Notification Service",
+      "boundedContext": "Notification",
+      "description": "Consumes transaction events from Kafka and generates user notifications. Maintains an audit trail of all notifications.",
+      "port": 8084,
+      "baseUrl": "/api/notifications",
+      "repository": "notification-service",
+      "technology": {
+        "language": "Java 17",
+        "framework": "Spring Boot 3.x",
+        "database": "PostgreSQL (schema: notification)",
+        "messaging": "Apache Kafka (consumer)"
+      },
+      "ownedData": [
+        {
+          "entity": "Notification",
+          "schema": "notification",
+          "table": "notifications",
+          "description": "Notification audit trail"
+        }
+      ],
+      "interfaces": {
+        "rest": [
+          {
+            "method": "GET",
+            "path": "/api/notifications",
+            "description": "Get notification history for a user (internal/admin endpoint)",
+            "queryParameters": {
+              "userId": "uuid"
+            },
+            "responses": {
+              "200": {
+                "description": "List of notifications",
+                "body": [
+                  {
+                    "id": "uuid",
+                    "userId": "uuid",
+                    "accountId": "uuid",
+                    "transactionId": "uuid",
+                    "message": "string",
+                    "notificationType": "string",
+                    "createdAt": "timestamp"
+                  }
+                ]
+              }
+            },
+            "authentication": "Relaxed for MVP (internal use)",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "events": {
+          "publishes": [],
+          "subscribes": [
+            {
+              "topic": "transaction-events",
+              "eventType": "TransactionCompleted",
+              "description": "Listens for transaction events to trigger notifications",
+              "consumerGroup": "notification-service-group",
+              "handler": "Persists notification record and logs message (MVP: console output)"
+            }
+          ]
+        }
+      },
+      "dependencies": {
+        "upstream": [
+          {
+            "service": "transaction-service",
+            "type": "Kafka events",
+            "description": "Consumes transaction events from transaction-events topic"
+          }
+        ],
+        "downstream": []
+      },
+      "securityModel": {
+        "authentication": "None for MVP (internal endpoint)",
+        "authorization": "N/A",
+        "secrets": [
+          "KAFKA_BOOTSTRAP_SERVERS",
+          "DB_PASSWORD"
+        ]
+      },
+      "healthCheck": "/actuator/health",
+      "observability": {
+        "logging": "SLF4J / Logback",
+        "metrics": "Spring Boot Actuator",
+        "tracing": "None (MVP)"
+      }
+    }
+  ],
+  "sharedKernels": [
+    {
+      "name": "JWT Authentication",
+      "description": "All services share the JWT validation logic and secret key. This is a shared kernel that creates coupling.",
+      "participants": [
+        "user-auth-service (issuer)",
+        "account-service (validator)",
+        "transaction-service (validator)"
+      ],
+      "recommendation": "Consider extracting to a shared library or implementing an API Gateway with centralized authentication in post-MVP.",
+      "risk": "MEDIUM - Changes to JWT structure or secret rotation require coordinated updates across services."
+    },
+    {
+      "name": "Internal API Authentication",
+      "description": "Transaction service calls Account service internal API using a shared API key.",
+      "participants": [
+        "account-service (provider)",
+        "transaction-service (consumer)"
+      ],
+      "recommendation": "Post-MVP: Replace with service mesh mutual TLS or OAuth2 client credentials flow.",
+      "risk": "LOW - Only two services involved, API key can be rotated with minimal coordination."
+    }
+  ],
+  "couplingAnalysis": {
+    "tightCouplings": [
+      {
+        "from": "transaction-service",
+        "to": "account-service",
+        "type": "Synchronous REST call",
+        "description": "Transaction service directly calls Account service balance update endpoint. Failure in Account service blocks transaction processing.",
+        "impact": "HIGH",
+        "mitigation": "Implement circuit breaker pattern (Resilience4j). Post-MVP: Consider event-driven balance updates with eventual consistency."
+      },
+      {
+        "from": "account-service",
+        "to": "user-auth-service",
+        "type": "JWT validation dependency",
+        "description": "Account service requires JWT secret to validate tokens. No runtime call, but configuration coupling exists.",
+        "impact": "MEDIUM",
+        "mitigation": "Use centralized configuration (Spring Cloud Config) or API Gateway for token validation."
+      },
+      {
+        "from": "transaction-service",
+        "to": "user-auth-service",
+        "type": "JWT validation dependency",
+        "description": "Transaction service requires JWT secret to validate tokens.",
+        "impact": "MEDIUM",
+        "mitigation": "Same as above - centralized configuration or API Gateway."
+      }
+    ],
+    "looseCouplings": [
+      {
+        "from": "transaction-service",
+        "to": "notification-service",
+        "type": "Asynchronous Kafka events",
+        "description": "Transaction service publishes events; Notification service consumes them. Decoupled via message broker.",
+        "impact": "LOW",
+        "benefit": "Notification service can be down without affecting transaction processing. Good separation of concerns."
+      }
+    ]
+  },
+  "dependencyGraph": {
+    "description": "Visual representation of service dependencies (PlantUML format)",
+    "format": "PlantUML",
+    "content": "@startuml\ntitle Bank Application MVP - Service Dependency Graph\n\npackage \"User & Authentication\" {\n  [user-auth-service]\n}\n\npackage \"Account Management\" {\n  [account-service]\n}\n\npackage \"Transaction Processing\" {\n  [transaction-service]\n}\n\npackage \"Notification\" {\n  [notification-service]\n}\n\ncomponent Kafka\ncomponent PostgreSQL\n\n[user-auth-service] --> PostgreSQL : user_auth schema\n[account-service] --> PostgreSQL : account schema\n[transaction-service] --> PostgreSQL : transaction schema\n[notification-service] --> PostgreSQL : notification schema\n\n[account-service] ..> [user-auth-service] : JWT validation\n[transaction-service] ..> [user-auth-service] : JWT validation\n[transaction-service] --> [account-service] : REST: update balance\n[transaction-service] --> Kafka : publish TransactionCompleted\n[notification-service] --> Kafka : consume TransactionCompleted\n\nnote right of [transaction-service]\n  Synchronous coupling to\n  account-service for balance updates.\n  Consider circuit breaker.\nend note\n\nnote right of [notification-service]\n  Asynchronous, loosely coupled.\n  Can be down without affecting\n  transaction processing.\nend note\n\n@enduml"
+  },
+  "migrationStrategy": {
+    "approach": "Greenfield MVP - Build all services from scratch",
+    "phases": [
+      {
+        "phase": 1,
+        "name": "Foundation Services",
+        "services": [
+          "user-auth-service",
+          "account-service"
+        ],
+        "description": "Build core identity and account management. Enables user registration, login, and account creation.",
+        "deliverables": [
+          "User registration and login working",
+          "JWT issuance and validation",
+          "Account creation and balance queries",
+          "Docker Compose setup for PostgreSQL"
+        ],
+        "estimatedEffort": "2-3 weeks"
+      },
+      {
+        "phase": 2,
+        "name": "Transaction Processing",
+        "services": [
+          "transaction-service"
+        ],
+        "description": "Add transaction capabilities (deposit, withdraw, transfer). Integrate with Account service for balance updates.",
+        "deliverables": [
+          "Deposit and withdrawal endpoints",
+          "Transfer between accounts",
+          "Transaction history queries",
+          "Integration with Account service balance API"
+        ],
+        "estimatedEffort": "2 weeks"
+      },
+      {
+        "phase": 3,
+        "name": "Event-Driven Notifications",
+        "services": [
+          "notification-service"
+        ],
+        "description": "Add Kafka messaging and notification service. Enable asynchronous event processing.",
+        "deliverables": [
+          "Kafka setup in Docker Compose",
+          "Transaction event publishing",
+          "Notification service consuming events",
+          "Notification audit trail"
+        ],
+        "estimatedEffort": "1-2 weeks"
+      },
+      {
+        "phase": 4,
+        "name": "Observability & Hardening",
+        "services": [
+          "All services"
+        ],
+        "description": "Add health checks, improve error handling, implement circuit breakers, and enhance logging.",
+        "deliverables": [
+          "Spring Boot Actuator health checks",
+          "Circuit breaker for Account service calls",
+          "Structured logging",
+          "API documentation (Swagger/OpenAPI)"
+        ],
+        "estimatedEffort": "1 week"
+      }
+    ],
+    "rolloutStrategy": "N/A - Greenfield project, no legacy system to migrate from",
+    "riskMitigation": [
+      "Start with synchronous REST for simplicity; refactor to events if needed",
+      "Use Docker Compose for local development to validate integration early",
+      "Implement health checks from day one to catch integration issues",
+      "Keep Kafka optional initially - can add in Phase 3 without breaking existing functionality"
+    ]
+  },
+  "recommendations": [
+    {
+      "priority": "HIGH",
+      "category": "Architecture",
+      "recommendation": "Implement circuit breaker pattern (Resilience4j) for Transaction → Account service calls",
+      "rationale": "Prevents cascading failures if Account service is down or slow. Critical for production resilience."
+    },
+    {
+      "priority": "HIGH",
+      "category": "Security",
+      "recommendation": "Store JWT secret and database passwords in environment variables, never in code or application.yml",
+      "rationale": "Prevents credential leakage. Use Docker Compose .env file for local dev, secrets management for production."
+    },
+    {
+      "priority": "MEDIUM",
+      "category": "Data Consistency",
+      "recommendation": "Add idempotency keys to transaction endpoints to prevent duplicate processing",
+      "rationale": "Users may retry failed requests. Idempotency prevents double-charging or double-crediting."
+    },
+    {
+      "priority": "MEDIUM",
+      "category": "Observability",
+      "recommendation": "Add correlation IDs to all requests and propagate through service calls and Kafka events",
+      "rationale": "Enables end-to-end tracing of user requests across services. Critical for debugging in production."
+    },
+    {
+      "priority": "MEDIUM",
+      "category": "Architecture",
+      "recommendation": "Consider API Gateway (Spring Cloud Gateway or Kong) for centralized authentication and routing",
+      "rationale": "Eliminates JWT validation duplication across services. Simplifies client integration with single entry point."
+    },
+    {
+      "priority": "LOW",
+      "category": "Data Consistency",
+      "recommendation": "Post-MVP: Implement Saga pattern for transfer transactions to handle partial failures",
+      "rationale": "Current implementation logs failures but doesn't automatically compensate. Saga ensures eventual consistency."
+    },
+    {
+      "priority": "LOW",
+      "category": "Performance",
+      "recommendation": "Add database indexes on userId, accountId, and timestamp columns",
+      "rationale": "Improves query performance for account lookups and transaction history. Essential as data grows."
+    },
+    {
+      "priority": "LOW",
+      "category": "Developer Experience",
+      "recommendation": "Generate OpenAPI/Swagger documentation for all REST endpoints",
+      "rationale": "Improves developer experience and enables contract-first development. Use springdoc-openapi."
+    }
+  ],
+  "impactAnalysis": {
+    "serviceSplitScenarios": [
+      {
+        "scenario": "Split Account Service into Account Management and Balance Ledger services",
+        "rationale": "Separate read-heavy balance queries from write-heavy balance updates for independent scaling.",
+        "affectedEpics": [
+          "Epic 2: Account Service",
+          "Epic 3: Transaction Service"
+        ],
+        "impact": {
+          "services": [
+            "account-service (split into two)",
+            "transaction-service (update balance API calls)"
+          ],
+          "effort": "HIGH - Requires new service, data migration, and API contract changes",
+          "risk": "MEDIUM - Adds complexity and another synchronous dependency"
+        },
+        "recommendation": "Defer to post-MVP. Current design is sufficient for MVP scale."
+      },
+      {
+        "scenario": "Merge User Auth Service into API Gateway",
+        "rationale": "Centralize authentication logic in a gateway layer instead of dedicated service.",
+        "affectedEpics": [
+          "Epic 1: User & Authentication Service"
+        ],
+        "impact": {
+          "services": [
+            "user-auth-service (eliminated)",
+            "api-gateway (new component)"
+          ],
+          "effort": "MEDIUM - Requires API Gateway setup and migration of auth logic",
+          "risk": "LOW - Simplifies architecture, reduces service count"
+        },
+        "recommendation": "Consider for post-MVP if API Gateway is introduced. Keeps MVP simple."
+      }
+    ]
+  },
+  "changelog": {
+    "version": "1.0.0",
+    "date": "2025-01-15",
+    "changes": [
+      "Initial services manifest generated from bank MVP epics and target spec",
+      "Identified 4 bounded contexts: User & Authentication, Account Management, Transaction Processing, Notification",
+      "Defined 4 microservices with clear boundaries and responsibilities",
+      "Documented REST APIs for all user-facing and internal endpoints",
+      "Defined Kafka event schema for transaction-events topic",
+      "Identified tight coupling between Transaction and Account services",
+      "Recommended circuit breaker pattern for resilience",
+      "Proposed 4-phase migration strategy for greenfield development",
+      "Generated PlantUML dependency graph",
+      "Provided 8 prioritized recommendations for architecture and security improvements"
+    ]
+  }
+}

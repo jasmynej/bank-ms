@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kong-declarative-config
+  namespace: kong
+data:
+  kong.yml: |
+    # This is a placeholder - copy content from ../kong.yml
+    # For production, use a proper CI/CD pipeline to inject the declarative config
+    _format_version: "3.0"
+    _transform: true
+    
+    # Note: The full kong.yml content should be placed here
+    # or mounted from a volume in production

@@ -1,0 +1,7 @@
+bank/application/mvp/shared/dto/ApiResponse.class
+bank/application/mvp/shared/dto/AccountBalanceUpdateRequest$AccountBalanceUpdateRequestBuilder.class
+bank/application/mvp/shared/dto/TransactionEvent$TransactionEventBuilder.class
+bank/application/mvp/shared/dto/TransactionEvent.class
+bank/application/mvp/shared/dto/AccountBalanceUpdateRequest.class
+bank/application/mvp/shared/JwtUtils.class
+bank/application/mvp/shared/dto/ApiResponse$ApiResponseBuilder.class

@@ -1,0 +1,328 @@
+###############################################################################
+# Kong Ingress Controller Configuration
+# For Bank Application MVP
+# 
+# This configuration uses Kong Ingress Controller (KIC) CRDs to define
+# routing, plugins, and policies for the microservices.
+###############################################################################
+
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: jwt-auth
+  namespace: bank-mvp
+config:
+  uri_param_names:
+    - jwt
+  cookie_names: []
+  header_names:
+    - Authorization
+  claims_to_verify:
+    - exp
+  key_claim_name: iss
+  secret_is_base64: false
+  maximum_expiration: 3600
+  run_on_preflight: false
+plugin: jwt
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: key-auth-internal
+  namespace: bank-mvp
+config:
+  key_names:
+    - X-Internal-API-Key
+  key_in_body: false
+  key_in_header: true
+  key_in_query: false
+  hide_credentials: true
+  run_on_preflight: false
+plugin: key-auth
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: rate-limiting-public
+  namespace: bank-mvp
+config:
+  second: 5
+  minute: 30
+  hour: 200
+  policy: local
+  fault_tolerant: true
+  hide_client_headers: false
+plugin: rate-limiting
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: rate-limiting-protected
+  namespace: bank-mvp
+config:
+  second: 10
+  minute: 100
+  hour: 1000
+  policy: local
+  fault_tolerant: true
+  hide_client_headers: false
+plugin: rate-limiting
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: cors-policy
+  namespace: bank-mvp
+config:
+  origins:
+    - http://localhost:3000
+    - http://localhost:8080
+  methods:
+    - GET
+    - POST
+    - PUT
+    - PATCH
+    - DELETE
+    - OPTIONS
+  headers:
+    - Accept
+    - Accept-Version
+    - Content-Length
+    - Content-MD5
+    - Content-Type
+    - Date
+    - Authorization
+  exposed_headers:
+    - X-Auth-Token
+  credentials: true
+  max_age: 3600
+  preflight_continue: false
+plugin: cors
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: prometheus-metrics
+  namespace: bank-mvp
+config:
+  per_consumer: true
+  status_code_metrics: true
+  latency_metrics: true
+  bandwidth_metrics: true
+  upstream_health_metrics: true
+plugin: prometheus
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: correlation-id
+  namespace: bank-mvp
+config:
+  header_name: X-Correlation-ID
+  generator: uuid
+  echo_downstream: true
+plugin: correlation-id
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: request-size-limit
+  namespace: bank-mvp
+config:
+  allowed_payload_size: 10
+  size_unit: megabytes
+  require_content_length: false
+plugin: request-size-limiting
+
+---
+###############################################################################
+# Ingress for User Auth Service (Public endpoints)
+###############################################################################
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: user-auth-ingress
+  namespace: bank-mvp
+  annotations:
+    konghq.com/strip-path: "false"
+    konghq.com/preserve-host: "false"
+    konghq.com/plugins: rate-limiting-public,cors-policy,prometheus-metrics,correlation-id,request-size-limit
+spec:
+  ingressClassName: kong
+  rules:
+  - http:
+      paths:
+      - path: /api/auth/register
+        pathType: Exact
+        backend:
+          service:
+            name: user-auth-service
+            port:
+              number: 8081
+      - path: /api/auth/login
+        pathType: Exact
+        backend:
+          service:
+            name: user-auth-service
+            port:
+              number: 8081
+
+---
+###############################################################################
+# Ingress for Account Service (Protected endpoints)
+###############################################################################
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: account-service-ingress
+  namespace: bank-mvp
+  annotations:
+    konghq.com/strip-path: "false"
+    konghq.com/preserve-host: "false"
+    konghq.com/plugins: jwt-auth,rate-limiting-protected,cors-policy,prometheus-metrics,correlation-id,request-size-limit
+spec:
+  ingressClassName: kong
+  rules:
+  - http:
+      paths:
+      - path: /api/accounts
+        pathType: Prefix
+        backend:
+          service:
+            name: account-service
+            port:
+              number: 8082
+
+---
+###############################################################################
+# Ingress for Account Service Internal API (Key-auth protected)
+###############################################################################
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: account-service-internal-ingress
+  namespace: bank-mvp
+  annotations:
+    konghq.com/strip-path: "false"
+    konghq.com/preserve-host: "false"
+    konghq.com/plugins: key-auth-internal,prometheus-metrics,correlation-id
+spec:
+  ingressClassName: kong
+  rules:
+  - http:
+      paths:
+      - path: /api/accounts/*/balance
+        pathType: Prefix
+        backend:
+          service:
+            name: account-service
+            port:
+              number: 8082
+
+---
+###############################################################################
+# Ingress for Transaction Service (Protected endpoints)
+###############################################################################
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: transaction-service-ingress
+  namespace: bank-mvp
+  annotations:
+    konghq.com/strip-path: "false"
+    konghq.com/preserve-host: "false"
+    konghq.com/plugins: jwt-auth,rate-limiting-protected,cors-policy,prometheus-metrics,correlation-id,request-size-limit
+spec:
+  ingressClassName: kong
+  rules:
+  - http:
+      paths:
+      - path: /api/transactions
+        pathType: Prefix
+        backend:
+          service:
+            name: transaction-service
+            port:
+              number: 8083
+
+---
+###############################################################################
+# Ingress for Notification Service (Internal)
+###############################################################################
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: notification-service-ingress
+  namespace: bank-mvp
+  annotations:
+    konghq.com/strip-path: "false"
+    konghq.com/preserve-host: "false"
+    konghq.com/plugins: key-auth-internal,prometheus-metrics,correlation-id
+spec:
+  ingressClassName: kong
+  rules:
+  - http:
+      paths:
+      - path: /api/notifications
+        pathType: Prefix
+        backend:
+          service:
+            name: notification-service
+            port:
+              number: 8084
+
+---
+###############################################################################
+# Kong Consumer for JWT Authentication
+###############################################################################
+apiVersion: configuration.konghq.com/v1
+kind: KongConsumer
+metadata:
+  name: mobile-app-client
+  namespace: bank-mvp
+  annotations:
+    kubernetes.io/ingress.class: kong
+username: mobile-app-client
+custom_id: mobile-app-v1
+
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongConsumer
+metadata:
+  name: web-app-client
+  namespace: bank-mvp
+  annotations:
+    kubernetes.io/ingress.class: kong
+username: web-app-client
+custom_id: web-app-v1
+
+---
+###############################################################################
+# Kong Consumer for Internal Services (Key-auth)
+###############################################################################
+apiVersion: configuration.konghq.com/v1
+kind: KongConsumer
+metadata:
+  name: transaction-service-internal
+  namespace: bank-mvp
+  annotations:
+    kubernetes.io/ingress.class: kong
+username: transaction-service-internal
+custom_id: transaction-service
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: transaction-service-apikey
+  namespace: bank-mvp
+stringData:
+  kongCredType: key-auth
+  key: "${KONG_INTERNAL_API_KEY}"
